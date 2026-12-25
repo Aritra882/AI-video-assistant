@@ -5,7 +5,12 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-from utils.audio_processor import process_input
+from utils.audio_processor import (
+    fetch_youtube_transcript,
+    is_youtube_url,
+    normalize_url,
+    process_input,
+)
 from core.transcriber import transcribe_all
 from core.summarize import summarize, generate_title
 from core.extractor import extract_action_items, extract_key_decisions, extract_questions
@@ -394,15 +399,53 @@ if run_btn:
                 with open(input_path, "wb") as f:
                     f.write(uploaded_file.getvalue())
             else:
-                input_path = source
+                input_path = normalize_url(source)
 
-            update_step("audio", "active")
-            chunks = process_input(input_path)
-            update_step("audio", "done")
+            # Expose YOUTUBE_COOKIES from Streamlit Secrets (if configured) to yt-dlp
+            if not os.getenv("YOUTUBE_COOKIES"):
+                try:
+                    secret_cookies = st.secrets.get("YOUTUBE_COOKIES")
+                    if secret_cookies:
+                        os.environ["YOUTUBE_COOKIES"] = str(secret_cookies)
+                except Exception:
+                    pass
 
-            update_step("transcript", "active")
-            transcript = transcribe_all(chunks, language)
-            update_step("transcript", "done")
+            transcript = None
+            if is_youtube_url(input_path):
+                update_step("audio", "active")
+                try:
+                    chunks = process_input(input_path)
+                    update_step("audio", "done")
+
+                    update_step("transcript", "active")
+                    transcript = transcribe_all(chunks, language)
+                    update_step("transcript", "done")
+                except Exception as yt_err:
+                    update_step("audio", "done")
+                    st.warning(
+                        "⚠️ Direct YouTube audio download failed (common on Streamlit Cloud due to YouTube IP restrictions). "
+                        "Falling back to YouTube captions…"
+                    )
+                    update_step("transcript", "active")
+                    try:
+                        transcript = fetch_youtube_transcript(input_path, language)
+                        update_step("transcript", "done")
+                    except Exception as cap_err:
+                        raise RuntimeError(
+                            f"Could not download YouTube audio OR fetch captions.\n\n"
+                            f"- Audio download error: {yt_err}\n"
+                            f"- Captions error: {cap_err}\n\n"
+                            f"Fix on Streamlit Cloud: add your exported Netscape `cookies.txt` contents as "
+                            f"`YOUTUBE_COOKIES` in Streamlit App Settings → Secrets, or upload the audio/video file directly."
+                        ) from cap_err
+            else:
+                update_step("audio", "active")
+                chunks = process_input(input_path)
+                update_step("audio", "done")
+
+                update_step("transcript", "active")
+                transcript = transcribe_all(chunks, language)
+                update_step("transcript", "done")
 
             update_step("title", "active")
             title = generate_title(transcript)
