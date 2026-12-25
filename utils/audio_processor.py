@@ -88,14 +88,22 @@ def _resolve_cookie_file() -> tuple[str | None, bool]:
     return None, False
 
 
+def _resolve_proxy() -> str | None:
+    """Return an optional proxy URL from YOUTUBE_PROXY env var."""
+    proxy = os.getenv("YOUTUBE_PROXY", "").strip()
+    return proxy or None
+
+
 def download_youtube_audio(url: str) -> str:
     url = normalize_url(url)
     output_path = os.path.join(DOWNLOAD_DIR, "%(id)s.%(ext)s")
     cookie_file, is_temp_cookie = _resolve_cookie_file()
+    proxy = _resolve_proxy()
 
     base_opts = {
-        "format": "bestaudio/best",
+        "format": "bestaudio[ext=m4a]/bestaudio/best",
         "outtmpl": output_path,
+        "overwrites": True,
         "postprocessors": [
             {
                 "key": "FFmpegExtractAudio",
@@ -117,19 +125,24 @@ def download_youtube_audio(url: str) -> str:
     }
     if cookie_file:
         base_opts["cookiefile"] = cookie_file
+    if proxy:
+        base_opts["proxy"] = proxy
 
     # Try default client first (best with modern yt-dlp + yt-dlp-ejs),
-    # then fall back to alternate player clients commonly accepted on cloud IPs.
-    client_strategies = [
-        None,
-        {"youtube": {"player_client": ["android", "ios", "mweb"]}},
-        {"youtube": {"player_client": ["web_safari", "web_embedded", "tv"]}},
+    # then fall back to alternate player clients and combined format.
+    strategies = [
+        (None, "bestaudio[ext=m4a]/bestaudio/best"),
+        ({"youtube": {"player_client": ["android", "ios", "mweb"]}}, "bestaudio/best"),
+        ({"youtube": {"player_client": ["web_safari", "web_embedded", "tv"]}}, "bestaudio/best"),
+        (None, "best"),
     ]
 
+    video_id_hint = extract_youtube_video_id(url)
     last_error = None
     try:
-        for extractor_args in client_strategies:
+        for extractor_args, fmt in strategies:
             ydl_opts = dict(base_opts)
+            ydl_opts["format"] = fmt
             if extractor_args:
                 ydl_opts["extractor_args"] = extractor_args
             try:
@@ -137,19 +150,29 @@ def download_youtube_audio(url: str) -> str:
                     info = ydl.extract_info(url, download=True)
                     base_name = os.path.splitext(ydl.prepare_filename(info))[0]
                     wav_path = f"{base_name}.wav"
-                    if os.path.exists(wav_path):
+                    if os.path.exists(wav_path) and os.path.getsize(wav_path) > 0:
                         return wav_path
-                    video_id = info.get("id")
+                    video_id = info.get("id") or video_id_hint
                     if video_id:
                         id_wav = os.path.join(DOWNLOAD_DIR, f"{video_id}.wav")
-                        if os.path.exists(id_wav):
+                        if os.path.exists(id_wav) and os.path.getsize(id_wav) > 0:
                             return id_wav
                     raise FileNotFoundError(
-                        f"Expected extracted WAV file not found: {wav_path}"
+                        f"Expected non-empty extracted WAV file not found: {wav_path}"
                     )
             except Exception as exc:
                 last_error = exc
-                print(f"yt-dlp attempt failed ({extractor_args or 'default'}): {exc}")
+                print(f"yt-dlp attempt failed ({extractor_args or 'default'}, format={fmt}): {exc}")
+                # Remove any 0-byte / partial files left behind before retrying
+                if video_id_hint:
+                    for name in os.listdir(DOWNLOAD_DIR):
+                        if name.startswith(video_id_hint):
+                            fp = os.path.join(DOWNLOAD_DIR, name)
+                            if os.path.isfile(fp) and os.path.getsize(fp) == 0:
+                                try:
+                                    os.remove(fp)
+                                except OSError:
+                                    pass
     finally:
         if is_temp_cookie and cookie_file and os.path.exists(cookie_file):
             os.remove(cookie_file)
@@ -171,7 +194,18 @@ def fetch_youtube_transcript(url: str, language: str = "english") -> str:
     if not video_id:
         raise ValueError(f"Could not extract a valid YouTube video ID from URL: {url}")
 
-    api = YouTubeTranscriptApi()
+    proxy = _resolve_proxy()
+    if proxy:
+        try:
+            from youtube_transcript_api.proxies import GenericProxyConfig
+
+            api = YouTubeTranscriptApi(
+                proxy_config=GenericProxyConfig(http_url=proxy, https_url=proxy)
+            )
+        except Exception:
+            api = YouTubeTranscriptApi()
+    else:
+        api = YouTubeTranscriptApi()
 
     if hasattr(api, "list"):
         transcript_list = api.list(video_id)

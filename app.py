@@ -401,14 +401,15 @@ if run_btn:
             else:
                 input_path = normalize_url(source)
 
-            # Expose YOUTUBE_COOKIES from Streamlit Secrets (if configured) to yt-dlp
-            if not os.getenv("YOUTUBE_COOKIES"):
-                try:
-                    secret_cookies = st.secrets.get("YOUTUBE_COOKIES")
-                    if secret_cookies:
-                        os.environ["YOUTUBE_COOKIES"] = str(secret_cookies)
-                except Exception:
-                    pass
+            # Expose optional YouTube secrets from Streamlit Secrets to yt-dlp / transcript API
+            for secret_key in ("YOUTUBE_COOKIES", "YOUTUBE_PROXY"):
+                if not os.getenv(secret_key):
+                    try:
+                        secret_val = st.secrets.get(secret_key)
+                        if secret_val:
+                            os.environ[secret_key] = str(secret_val)
+                    except Exception:
+                        pass
 
             transcript = None
             if is_youtube_url(input_path):
@@ -435,8 +436,8 @@ if run_btn:
                             f"Could not download YouTube audio OR fetch captions.\n\n"
                             f"- Audio download error: {yt_err}\n"
                             f"- Captions error: {cap_err}\n\n"
-                            f"Fix on Streamlit Cloud: add your exported Netscape `cookies.txt` contents as "
-                            f"`YOUTUBE_COOKIES` in Streamlit App Settings → Secrets, or upload the audio/video file directly."
+                            f"Fix on Streamlit Cloud: add `YOUTUBE_PROXY` (recommended, e.g. a residential proxy URL) "
+                            f"in Streamlit App Settings → Secrets, or upload the audio/video file directly."
                         ) from cap_err
             else:
                 update_step("audio", "active")
