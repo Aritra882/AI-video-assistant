@@ -1,5 +1,6 @@
 import streamlit as st
 import time
+import os
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -340,6 +341,11 @@ with st.sidebar:
 
     st.markdown('<span class="badge badge-purple">Input</span>', unsafe_allow_html=True)
     source = st.text_input("YouTube URL or File Path", placeholder="https://youtube.com/watch?v=... or /path/to/file.mp4")
+    
+    uploaded_file = st.file_uploader(
+        "Or upload an audio/video file",
+        type=["mp3", "wav", "mp4", "m4a"],
+    )
 
     language = st.selectbox("Language", ["english", "hinglish"], index=0)
 
@@ -365,8 +371,8 @@ st.markdown("---")
 
 # ── Run Pipeline ────────────────────────────────────────────────────────────────
 if run_btn:
-    if not source.strip():
-        st.error("Please enter a YouTube URL or file path.")
+    if uploaded_file is None and not source.strip():
+        st.error("Please enter a YouTube URL or upload an audio/video file.")
     else:
         st.session_state.pipeline_done = False
         st.session_state.result = None
@@ -382,8 +388,16 @@ if run_btn:
             with progress_placeholder.container():
                 st.info("⚙️ Pipeline running — see sidebar for live status…")
 
+            if uploaded_file is not None:
+                os.makedirs("downloads", exist_ok=True)
+                input_path = os.path.join("downloads", uploaded_file.name)
+                with open(input_path, "wb") as f:
+                    f.write(uploaded_file.getvalue())
+            else:
+                input_path = source
+
             update_step("audio", "active")
-            chunks = process_input(source)
+            chunks = process_input(input_path)
             update_step("audio", "done")
 
             update_step("transcript", "active")
