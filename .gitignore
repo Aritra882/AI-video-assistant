@@ -1,0 +1,8 @@
+.env
+.venv/
+downloads/
+__pycache__/
+*.wav
+*.webm
+*.mp4
+vector_db/
